@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nazilli Termal Karar Destek Sistemi</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#007bff">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/color-thief/2.3.0/color-thief.umd.js"></script>
+
+<style>
+body{ font-family:'Segoe UI',sans-serif; background-color:#f4f7f6; padding:15px; display:flex; flex-direction:column; align-items:center; }
+.container{ background:white; padding:20px; border-radius:25px; box-shadow:0 10px 40px rgba(0,0,0,0.1); max-width:800px; width:100%; text-align:center; }
+.critical-note{ background-color:#fff3cd; color:#856404; padding:12px; border-radius:10px; margin-bottom:20px; font-weight:bold; font-size:0.85em; }
+.input-group{ display:flex; gap:8px; justify-content:center; margin-bottom:20px; align-items:center; flex-wrap:wrap; }
+input[type="number"]{ width:60px; padding:8px; border-radius:5px; border:1px solid #ccc; text-align:center; }
+.btn-main{ background-color:#007bff; color:white; padding:10px 20px; border:none; border-radius:8px; cursor:pointer; font-weight:bold; }
+.btn-calc{ background-color:#28a745; color:white; padding:10px 20px; border:none; border-radius:8px; cursor:pointer; font-weight:bold; }
+.btn-main:hover, .btn-calc:hover{ opacity:0.8; }
+#preview{ width:100%; border-radius:15px; margin:20px 0; display:none; border:5px solid #eee; }
+.report{ padding:25px; border-radius:15px; display:none; text-align:left; color:white; margin-top:20px; transition:0.5s; }
+.avg-temp{ font-size:3em; font-weight:bold; display:block; border-bottom:2px solid rgba(255,255,255,0.3); padding-bottom:10px; }
+.weather-status{ margin-top:10px; font-style:italic; font-size:1.1em; opacity:0.9; background:rgba(255,255,255,0.1); padding:5px 10px; border-radius:8px; display:inline-block; }
+.color-suggestion{ margin-top:15px; background:rgba(255,255,255,0.2); padding:10px; border-radius:8px; font-weight:bold; border:1px dashed white; }
+#data-table-container{ display:none; margin-top:20px; background:#fff; padding:20px; border-radius:15px; box-shadow:0 5px 20px rgba(0,0,0,0.1); color:#333; text-align:left; }
+table{ width:100%; border-collapse:collapse; margin-top:10px; }
+th,td{ border:1px solid #ddd; padding:10px; text-align:center; }
+canvas { display: none; }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+    <h2>🏘️ Karbon Emisyonu Renk Analizi</h2>
+
+    <div class="critical-note">
+        ⚠️ DİKKAT: Bina cephesini merkeze alın! (Hava durumu otomatik algılanır)
+    </div>
+
+    <div class="input-group">
+        <label>❄️ Klima:</label>
+        <input type="number" id="klimaSayisi" value="1">
+        <label>⏰ Saat:</label>
+        <input type="number" id="saat" value="8" step="0.5">
+        <label>⚡ kW:</label>
+        <input type="number" id="klimaKw" value="1.13" step="0.01">
+        <button class="btn-calc" onclick="yenidenHesapla()">🔄 Hesapla</button>
+        <button class="btn-main" onclick="toggleDataTable()">📊 Rapor</button>
+    </div>
+
+    <input type="file" id="upload" accept="image/*">
+    <canvas id="helperCanvas"></canvas>
+    <img id="preview">
+    <div id="report" class="report"></div>
+
+    <div id="data-table-container">
+        <h3>📈 Enerji Analiz Tablosu</h3>
+        <table>
+            <tr><th>Renk</th><th>Isı Aralığı</th><th>Kayıp</th></tr>
+            <tr><td>Siyah</td><td>50.4°C - 51.8°C</td><td>%35</td></tr>
+            <tr><td>Koyu Petrol</td><td>45.0°C - 48.2°C</td><td>%30</td></tr>
+            <tr><td>Kiremit</td><td>43.0°C - 47.7°C</td><td>%28</td></tr>
+            <tr><td>Gri</td><td>35.5°C - 40.0°C</td><td>%15</td></tr>
+            <tr><td>Mor</td><td>30.2°C - 34.2°C</td><td>%10</td></tr>
+            <tr><td>Beyaz</td><td>16.4°C - 22.6°C</td><td>%5</td></tr>
+        </table>
+    </div>
+</div>
+
+<script>
+const upload=document.getElementById('upload')
+const preview=document.getElementById('preview')
+const report=document.getElementById('report')
+const canvas = document.getElementById('helperCanvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+let lastBinaRgb = null;
+let lastGokRgb = null;
+
+function toggleDataTable(){
+    const container=document.getElementById('data-table-container')
+    container.style.display=container.style.display==='none'?'block':'none'
+}
+
+upload.addEventListener('change',function(e){
+    const file=e.target.files[0]
+    if(!file)return
+    const reader=new FileReader()
+    reader.onload=(event)=>{
+        preview.src=event.target.result
+        preview.style.display='block'
+        preview.onload=()=>{
+            ayristirVeAnalizEt();
+        }
+    }
+    reader.readAsDataURL(file)
+})
+
+function ayristirVeAnalizEt() {
+    canvas.width = preview.naturalWidth;
+    canvas.height = preview.naturalHeight;
+    ctx.drawImage(preview, 0, 0);
+
+    const gokData = ctx.getImageData(canvas.width * 0.4, 10, canvas.width * 0.2, canvas.height * 0.1);
+    lastGokRgb = getCleanColor(gokData, true); 
+
+    const startX = Math.floor(canvas.width * 0.33);
+    const startY = Math.floor(canvas.height * 0.33);
+    const scanWidth = Math.floor(canvas.width * 0.34);
+    const scanHeight = Math.floor(canvas.height * 0.34);
+
+    const rawBinaData = ctx.getImageData(startX, startY, scanWidth, scanHeight);
+    lastBinaRgb = getIsolatedBinaColor(rawBinaData, lastGokRgb); 
+
+    analizEt(lastBinaRgb, lastGokRgb);
+}
+
+function getIsolatedBinaColor(imgData, gokRgb) {
+    let rSum = 0, gSum = 0, bSum = 0, count = 0;
+    const data = imgData.data;
+    
+    for (let i = 0; i < data.length; i += 20) {
+        let r = data[i], g = data[i+1], b = data[i+2];
+        let bri = (r + g + b) / 3;
+
+        let rd = r - gokRgb[0], gd = g - gokRgb[1], bd = b - gokRgb[2];
+        let diff = Math.sqrt(rd*rd + gd*gd + bd*bd);
+
+        if (diff > 45 && bri > 20 && bri < 245) {
+            rSum += r; gSum += g; bSum += b; count++;
+        }
+    }
+    return count > 10 ? [rSum/count, gSum/count, bSum/count] : [data[0], data[1], data[2]];
+}
+
+function getCleanColor(imgData, isSky) {
+    let rSum = 0, gSum = 0, bSum = 0, count = 0;
+    const data = imgData.data;
+    const minBrightness = isSky ? 50 : 20; 
+    
+    for (let i = 0; i < data.length; i += 20) {
+        let r = data[i], g = data[i+1], b = data[i+2];
+        let bri = (r + g + b) / 3;
+        if (bri > minBrightness && bri < 245) {
+            rSum += r; gSum += g; bSum += b; count++;
+        }
+    }
+    return count > 0 ? [rSum/count, gSum/count, bSum/count] : [150, 150, 150];
+}
+
+function havaDurumuTahminEt(rgb) {
+    const [r, g, b] = rgb;
+    const bri = (r + g + b) / 3;
+    const diff = Math.max(r,g,b) - Math.min(r,g,b);
+    if (bri > 210) return "☁️ Çok Bulutlu / Kapalı";
+    if (bri > 165 && diff < 15) return "🌥️ Parçalı Bulutlu";
+    if (b > r + 10 && b > g) return "☀️ Açık / Güneşli";
+    return "🌤️ Az Bulutlu";
+}
+
+function analizEt(bRgb, gRgb){
+    const[r,g,b]=bRgb
+    const parlaklik=(r+g+b)/3
+    const klimaSayisi=document.getElementById('klimaSayisi').value
+    const kw=document.getElementById('klimaKw').value
+    const calismaSaati=document.getElementById('saat').value
+
+    report.style.display='block'
+    let minT,maxT,baslik,kayip,finalBg,isGood=false
+    const havaDurumu = havaDurumuTahminEt(gRgb);
+    const diff = Math.max(r,g,b) - Math.min(r,g,b);
+
+    if (parlaklik < 85) { 
+        minT=50.4; maxT=51.8; baslik="Siyah/Antrasit"; kayip=0.35; finalBg="#1a1a1a";
+    } 
+    else if (parlaklik > 160 || (diff < 15 && parlaklik > 110)) {
+        minT=16.4; maxT=22.6; baslik="Açık Renk Cephe"; kayip=0.05; finalBg="#28a745"; isGood=true;
+    } 
+    else if (r > g + 20 && r > b + 20) {
+        minT=43; maxT=47.7; baslik="Kiremit/Kahve Cephe"; kayip=0.28; finalBg="#83291e";
+    }
+    else if(Math.abs(r-g)<20 && Math.abs(g-b)<20 && parlaklik>80){
+        minT=35.5; maxT=40; baslik="Gri Cephe"; kayip=0.15; finalBg="#8a8a8a";
+    }
+    else if(r>80 && b>80 && g<150){
+        minT=30.2; maxT=34.2; baslik="Mor Cephe"; kayip=0.10; finalBg="#8e44ad";
+    }
+    else {
+        minT=45; maxT=48.2; baslik="Koyu Ton Cephe"; kayip=0.30; finalBg="#19575b";
+    }
+
+    const ortalama=((minT+maxT)/2).toFixed(1)
+    const gunlukKayıp=(klimaSayisi*kw*calismaSaati*kayip).toFixed(2)
+    
+    let oneriMetni = isGood ? 
+        "✅ Tebrikler! Bina renginiz Albedo etkisi için idealdir." : 
+        "💡 Önerilen Serin Renk: " + ["Beyaz","Açık Mavi","Pastel Yeşil","Açık Gri"][Math.floor(Math.random()*4)];
+
+    report.style.backgroundColor=finalBg
+    report.innerHTML=`
+        <h3>🔍 ${baslik}</h3>
+        <span class="avg-temp">${ortalama}°C</span>
+        <div class="weather-status">Hava Durumu: <b>${havaDurumu}</b></div>
+        <hr style="opacity:0.3">
+        <p>💸 Enerji Kaybı: <b>${gunlukKayıp} kWh</b></p>
+        <p>Verimlilik: %${(100-(kayip*100)).toFixed(0)}</p>
+        <div class="color-suggestion">${oneriMetni}</div>
+    `
+}
+
+function yenidenHesapla() {
+    if(lastBinaRgb) analizEt(lastBinaRgb, lastGokRgb);
+    else alert("Önce bir fotoğraf yüklemelisin!");
+}
+
+if("serviceWorker" in navigator){
+    navigator.serviceWorker.register("service-worker.js")
+}
+</script>
+
+</body>
+</html>
